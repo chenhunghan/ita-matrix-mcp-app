@@ -174,6 +174,7 @@ describe("what's known of a day", () => {
     const at = program();
     at.matrix.count = 740;
     const part = await at.search(days([LEG, { ...BACK, flex_days: 1 }]));
+    expect(part).toMatch(/^NOT ALL: of 20 May, 21 May and 22 May only a part of the trips is here, and a cheaper one can be among the others\.\nCheapest of the days known: /);
     for (const row of rows(part)) expect(row).toMatch(/740 trips \(search [a-z0-9]{5}\) NOT ALL: 500 of 740 trips are here/);
     at.matrix.trips = (s) => priced({ "20": 400, "21": 400, "22": 400 })(s).map((t) => (s[1].date.endsWith("20") ? { ...t, legs: [{ ...t.legs[0]!, to: "MNL" }, t.legs[1]!] } : t));
     const text = await at.search(days([{ ...LEG, to: ["BKK", "KUL", "MNL"] }, { ...BACK, flex_days: 1 }]));
@@ -217,11 +218,38 @@ describe("while it goes on", () => {
     expect(idOf(await at.search(days()))).toBe(idOf(one));
     expect(searched(at)).toHaveLength(5);
     expect(at.kept.get<number[]>("times searches an hour")).toHaveLength(5);
-    // After half an hour it's a new one, and the old one can still be read
+    // After half an hour it's a new one, however often it was asked meanwhile, and the old one can still be read
     await pass(31 * 60_000);
     at.matrix.searchMs = 0;
     expect(idOf(await at.search(days()))).not.toBe(idOf(one));
     expect(await said(at.answers.results({ search: idOf(one) }))).toContain("Cheapest of the days known: 20 May");
+  });
+
+  test("a day that was found isn't replaced by a newer one: that's another comparison", async () => {
+    const at = program();
+    at.matrix.trips = priced(USUAL);
+    await at.search(days([LEG, BACK]));
+    await pass(20 * 60_000);
+    const first = await at.search(days());
+    // The one for the 21st is too old by now, the others aren't
+    await pass(12 * 60_000);
+    at.matrix.trips = priced({ ...USUAL, "21": 300 });
+    const second = await at.search(days());
+    expect(idOf(second)).not.toBe(idOf(first));
+    expect(second).toContain("Cheapest of the days known: 21 May, EUR 1200");
+    expect(await said(at.answers.results({ search: idOf(first) }))).toContain("Cheapest of the days known: 20 May, EUR 1360");
+    expect(searched(at)).toHaveLength(6);
+  });
+
+  test("is joined after midnight too, when its first day is over", async () => {
+    const at = program("2026-12-26T22:59:30Z");
+    at.matrix.searchMs = 20_000;
+    const text = await at.search({ legs: [{ ...LEG, date: "2026-12-26" }, { ...BACK, date: "2026-12-29", flex_days: 2 }] });
+    expect(text).toMatch(/^Still searching: 2 of 5 days done/);
+    const again = await at.search({ legs: [{ ...LEG, date: "2026-12-26" }, { ...BACK, date: "2026-12-29", flex_days: 2 }] });
+    expect(idOf(again)).toBe(idOf(text));
+    expect(again).toMatch(/^Cheapest of the days known: /);
+    expect(searched(at)).toHaveLength(5);
   });
 
   test("sorting and filtering are for one day's search, and that's said with its id", async () => {
@@ -256,6 +284,8 @@ describe("limits, the line and interruptions", () => {
     expect(searched(at)).toEqual(["05-12 05-21", "05-12 05-20"]);
     expect(text).toContain("Not known for 19 May, 22 May and 23 May: its search failed. This server asks Matrix at most 20 searches an hour and 60 searches a day, and that's used up. The next one is possible in 50 minutes.");
     expect(at.kept.get<number[]>("times searches an hour")).toHaveLength(20);
+    // The 19th wasn't looked at
+    expect(text).toMatch(/^Cheapest of the days known: 20 May, .* Days earlier than these weren't looked at, and can be cheaper\.\n/);
     // What's there is still told when nothing more can be asked. Another question isn't
     expect(await at.search(days())).toContain("Cheapest of the days known: 20 May");
     expect(await at.search(days(undefined, { cabin: "first" }))).toMatch(/^This server asks Matrix at most 20 searches an hour/);

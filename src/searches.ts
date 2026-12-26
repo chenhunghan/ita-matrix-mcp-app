@@ -102,13 +102,15 @@ export class Searches<A, R> {
     return ids[0]!;
   }
 
-  /** One question that's several searches, asked in this order. They enter the line together or not at all, and those that are there already are joined. The same question again within half an hour keeps its id, with a new search for each that failed. */
+  /** One question that's several searches, asked in this order. They enter the line together or not at all, and those that are there already are joined. The same question again keeps its id while what was found is new enough, with a new search for each that failed. */
   enterTogether(question: string, asked: A, parts: Part<A>[]): string {
     const { id, added } = this.kept.whole(() => {
       const { ids, added } = this.enterEach(parts);
       const key = `same ${this.keyOf(question)}`;
       const had = this.kept.get<string>(key);
-      const id = had !== undefined && this.together(had) ? had : this.unusedId(this.line());
+      // What was found stays under its id: only what failed is replaced there
+      const isKept = (one: string): boolean => ids.includes(one) || this.look(one)?.state !== "done";
+      const id = had !== undefined && this.together(had)?.ids.every(isKept) ? had : this.unusedId(this.line());
       this.kept.put(`together ${id}`, { asked, ids } satisfies Together<A>, KEPT_MS);
       this.kept.put(key, id, SAME_MS);
       return { id, added };
@@ -145,6 +147,13 @@ export class Searches<A, R> {
   }
   /** Only once they're written down */
   private start = (added: { id: string; asked: A }[]): void => added.forEach(({ id, asked }) => this.goesOn(this.go(id, asked)));
+
+  /** The id of the same question, if each of its searches would be joined. `partOf`: what each of them asked. */
+  sameTogether(question: string, partOf: (asked: A, i: number) => string): string | undefined {
+    const id = this.kept.get<string>(`same ${this.keyOf(question)}`);
+    const had = id === undefined ? undefined : this.together(id);
+    return had?.ids.every((one, i) => this.same(partOf(had.asked, i)) === one) ? id : undefined;
+  }
 
   /** Undefined when the id isn't one of several searches together, or not any more. */
   together = (id: string): Together<A> | undefined => this.kept.get<Together<A>>(`together ${id}`);

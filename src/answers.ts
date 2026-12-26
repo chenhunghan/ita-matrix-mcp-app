@@ -167,12 +167,15 @@ export class Answers {
   private async askByDay(question: Trips, note: Line, by: number): Promise<string> {
     const [leg] = flexibleLegs(question) as [number];
     const { date } = question.legs[leg]!;
+    const text = sameText(question);
+    const same = this.searches.sameTogether(text, ({ days }, i) => sameText(onDay(question, leg, days![i]!)));
+    if (same !== undefined) return this.sayByDay(same, await this.waitForAll(this.searches.together(same)!, by), note);
     const places = await this.check(question, by);
     const days = daysOf(question, leg, places.zone, this.now()).can.sort((a, b) => Math.abs(daysBetween(date, a)) - Math.abs(daysBetween(date, b)));
     const parts = days.map((day) => onDay(question, leg, day)).map((one) => ({ question: sameText(one), asked: { question: one, ...places } }));
     // What's there already is told also when nothing more can be asked now
     if (!parts.some((part) => this.searches.same(part.question))) this.matrix.ready("search");
-    const id = this.searches.enterTogether(sameText(question), { question, ...places, days }, parts);
+    const id = this.searches.enterTogether(text, { question, ...places, days }, parts);
     return this.sayByDay(id, await this.waitForAll(this.searches.together(id)!, by), note);
   }
   /** Until none of them is under way any more, or `by` has come */
@@ -235,6 +238,7 @@ export class Answers {
     const { can } = daysOf({ ...question, legs: question.legs.map((l, i) => (i === leg ? { ...l, minus: minus + 1, plus: plus + 1 } : l)) }, leg, asked.zone, now);
     const { known, comparable, cheapest, usual, open, unknown, goesOn } = compare(all, date, (day) => can.includes(day), now);
     const [best] = cheapest;
+    const partial = known.filter(({ found, missing }) => sayMissing(found, missing, now));
     const isUsual = cheapest.some(({ day }) => day === date);
 
     const row = ({ day, id, went }: OneDay): string => {
@@ -253,6 +257,7 @@ export class Answers {
     const before: Line[] = [
       open.length > 0 && `Still searching: ${all.length - open.length} of ${count(all.length, "day")} done. That's normal, because each is a search of its own. It goes on by itself. Get the rest with fares_results, search ${id}, in about ${Math.ceil(waitMs / 10_000) * 10} seconds.`,
       isWide(onDay(question, leg, date)) && WIDE,
+      partial.length > 0 && `NOT ALL: of ${and(partial.map(({ day }) => sayDay(day)))} only a part of the trips is here, and a cheaper one can be among the others.`,
       best && `Cheapest of the days known: ${and(cheapest.map(({ day }) => sayDay(day)))}, ${sayPrice(best.found, best.best, pax)}${sayEach(best.found, best.best, pax)}${usual === undefined || isUsual ? "" : `, ${difference(best.best.total, usual)} than on ${sayDay(date)}`}.${goesOn.length ? ` Days ${goesOn.join(" or ")} than these weren't looked at, and can be cheaper.` : ""}`,
       ...[...unknown].map(([why, some]) => `Not known for ${and(some.map(sayDay))}: ${why}${why.endsWith(".") ? "" : "."}`),
       unknown.size > 0 && `That doesn't show that there are no flights then, or that another day saves nothing.${limits ? ` What can have left trips out: ${limits}.` : ""}`,

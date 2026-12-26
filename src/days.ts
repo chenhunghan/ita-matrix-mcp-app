@@ -53,7 +53,9 @@ export function compare(all: OneDay[], date: Day, possible: (day: Day) => boolea
   const comparable = known.filter(({ found }) => found.currency === currency);
   const least = Math.min(...comparable.map(({ best }) => Number(best.total)));
   const cheapest = comparable.filter(({ best }) => Number(best.total) === least);
-  const [first, last] = [inOrder[0]!.day, inOrder.at(-1)!.day];
+  // Those that failed weren't looked at
+  const looked = inOrder.filter(({ went }) => went && went.state !== "failed");
+  const [first, last] = [looked[0]?.day ?? date, looked.at(-1)?.day ?? date];
   const isCheapest = (day: Day): boolean => cheapest.some((one) => one.day === day);
   return {
     known,
