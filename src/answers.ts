@@ -239,6 +239,8 @@ export class Answers {
     const { known, comparable, cheapest, usual, open, unknown, goesOn } = compare(all, date, (day) => can.includes(day), now);
     const [best] = cheapest;
     const partial = known.filter(({ found, missing }) => sayMissing(found, missing, now));
+    // The same in all can still be another price for an adult
+    const each = new Set(cheapest.map((one) => sayEach(one.found, one.best, pax)));
     const isUsual = cheapest.some(({ day }) => day === date);
 
     const row = ({ day, id, went }: OneDay): string => {
@@ -258,7 +260,7 @@ export class Answers {
       open.length > 0 && `Still searching: ${all.length - open.length} of ${count(all.length, "day")} done. That's normal, because each is a search of its own. It goes on by itself. Get the rest with fares_results, search ${id}, in about ${Math.ceil(waitMs / 10_000) * 10} seconds.`,
       isWide(onDay(question, leg, date)) && WIDE,
       partial.length > 0 && `NOT ALL: of ${and(partial.map(({ day }) => sayDay(day)))} only a part of the trips is here, and a cheaper one can be among the others.`,
-      best && `Cheapest of the days known: ${and(cheapest.map(({ day }) => sayDay(day)))}, ${sayPrice(best.found, best.best, pax)}${sayEach(best.found, best.best, pax)}${usual === undefined || isUsual ? "" : `, ${difference(best.best.total, usual)} than on ${sayDay(date)}`}.${goesOn.length ? ` Days ${goesOn.join(" or ")} than these weren't looked at, and can be cheaper.` : ""}`,
+      best && `Cheapest of the days known: ${and(cheapest.map(({ day }) => sayDay(day)))}, ${sayPrice(best.found, best.best, pax)}${each.size === 1 ? [...each][0] : ""}${usual === undefined || isUsual ? "" : `, ${difference(best.best.total, usual)} than on ${sayDay(date)}`}.${goesOn.length ? ` Days ${goesOn.join(" or ")} than these weren't looked at, and can be cheaper.` : ""}`,
       ...[...unknown].map(([why, some]) => `Not known for ${and(some.map(sayDay))}: ${why}${why.endsWith(".") ? "" : "."}`),
       unknown.size > 0 && `That doesn't show that there are no flights then, or that another day saves nothing.${limits ? ` What can have left trips out: ${limits}.` : ""}`,
       notAsked.length > 0 && `Not asked: ${and(notAsked.map(sayDay))}, because a day that's over, too far ahead or on the wrong side of another leg can't be.`,

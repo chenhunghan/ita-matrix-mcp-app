@@ -159,6 +159,15 @@ describe("what's known of a day", () => {
     expect((await at.search(days([LEG, { ...BACK, flex_days: 2 }, { ...LEG, date: "2027-05-23" }]))).split("\n")[0]).toMatch(/23 May, .*60 less than on 21 May\.$/);
   });
 
+  test("two days that cost the same in all: what each passenger pays is said only when that's the same too", async () => {
+    const at = program();
+    at.matrix.trips = (s) => priced({ "20": 400, "21": 500, "22": s[1].date.endsWith("22") ? 300 : 400 }, s[1].date.endsWith("22") ? { each: { adults: 300, children: 400 } } : {})(s);
+    const legs = [LEG, { ...BACK, flex_days: 1 }];
+    expect(await at.search(days(legs))).toMatch(/^Cheapest of the days known: 20 May and 22 May, EUR 1400 for all 4, 200 less than on 21 May\./);
+    at.matrix.trips = priced({ "20": 400, "21": 500, "22": 400 });
+    expect(await at.search(days(legs, { cabin: "first" }))).toMatch(/^Cheapest of the days known: 20 May and 22 May, EUR 1400 for all 4 \(each adult EUR 400, each child EUR 300\), 200 less/);
+  });
+
   test("a difference is exact to the cent, and another currency isn't compared", async () => {
     const at = program();
     at.matrix.trips = (s) => priced({ "19": 100, "20": "399.95", "21": 400, "22": "400.10", "23": 400 }, { ...(s.at(-1).date.endsWith("19") && { currency: "USD" }) })(s);
