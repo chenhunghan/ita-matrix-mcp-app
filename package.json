@@ -1,6 +1,6 @@
 {
   "name": "ita-matrix-mcp-app",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Unofficial MCP server for ITA Matrix flight fares: ask Claude, ChatGPT or another AI assistant what a trip with several legs costs, for the whole family, with several cities or days to choose from. Not made, approved or supported by Google or ITA Software. Runs on your own computer or your own Cloudflare Worker.",
   "keywords": [
