@@ -116,6 +116,20 @@ export function checkLegs(legs: Leg[]): void {
     if ([routing, extension].some((t) => t.length > MOST.letters)) throw new Tell(`Routing and extension codes can have at most ${MOST.letters} characters for a leg.`);
   });
 }
+/** Which legs have days either way, by their place */
+export const flexibleLegs = ({ legs }: Trips): number[] => legs.flatMap(({ minus, plus }, i) => (minus + plus ? [i] : []));
+/** The days of one leg that can be asked for while the others keep theirs, in their order, and those that can't: the two checks here would refuse them. */
+export function daysOf({ legs }: Trips, i: number, zone: string | undefined, now: number): { can: Day[]; cannot: Day[] } {
+  const { date, minus, plus } = legs[i]!;
+  const today = todayIn(zone, now);
+  const [first, last] = [legs[i - 1]?.date ?? today, legs[i + 1]?.date ?? addDays(today, MOST.daysAhead)];
+  const { can = [], cannot = [] } = Object.groupBy(Array.from({ length: minus + plus + 1 }, (_, n) => addDays(date, n - minus)), (day) => (day >= first && day <= last ? "can" : "cannot"));
+  return { can, cannot };
+}
+/** The same question with one leg exactly on a day */
+export const onDay = (question: Trips, i: number, date: Day): Trips => ({ ...question, legs: question.legs.map((leg, n) => (n === i ? { ...leg, date, minus: 0, plus: 0 } : leg)) });
+/** Whether a leg could start where the one before ended, going by the places that were asked for. A city is all of its airports: `cities` has the city of each code. */
+export const canMeet = (to: string[], from: string[], cities: Record<string, string>): boolean => to.some((a) => from.some((b) => a === b || a === cities[b] || b === cities[a]));
 /** Today is what it is where the trip begins. */
 export function checkDays(days: Day[], zone: string | undefined, now: number): void {
   const today = todayIn(zone, now);
@@ -131,7 +145,7 @@ export const isWide = ({ legs }: Trips): boolean =>
     const pairs = from.length * to.length;
     return pairs > 3 || (pairs > 1 && minus + plus > 0);
   });
-export const isFlexible = ({ legs }: Trips): boolean => legs.some(({ minus, plus }) => minus + plus > 0);
+export const isFlexible = (question: Trips): boolean => flexibleLegs(question).length > 0;
 
 /** The same for every way to ask the same: whoever makes a question writes its parts in the same order. */
 export const sameText = (question: Trips | Month): string => JSON.stringify(question);

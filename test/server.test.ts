@@ -37,7 +37,7 @@ describe("the tools", () => {
     const said = Object.fromEntries(tools.map((t) => [t.name, t.description!]));
     expect(said["fares_search"]).toContain("Prices are for all passengers together");
     expect(said["fares_calendar"]).toContain("One way and return trips only, never several legs. A first look");
-    expect(JSON.stringify(tools[0]!.inputSchema)).toContain("Up to 9 in all. Without it, 1 adult");
+    expect(JSON.stringify(tools[0]!.inputSchema)).toContain("Up to 9 in all, or 1 adult");
   });
 
   test("null and empty texts are the same as nothing, at any depth", async () => {

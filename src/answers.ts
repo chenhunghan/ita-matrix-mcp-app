@@ -7,16 +7,17 @@ import type { Kept } from "./kept.ts";
 import { FOR_FILTERS, type Matrix, SMALL } from "./matrix/ask.ts";
 import { monthFor, type Months } from "./matrix/calendar.ts";
 import { type Details, detailsOf, type Pricing, type Segment } from "./matrix/details.ts";
+import { compare, difference, GAVE_NONE, type OneDay } from "./days.ts";
 import { linkTo, questionOf } from "./matrix/link.ts";
 import { type Place, Places, sayPlace } from "./matrix/places.ts";
 import { adds, allOf, searchFor } from "./matrix/search.ts";
-import { CABINS, checkDays, checkLegs, type Choices, codeOf, codesOf, currencyOf, dayOf, headcount, isFlexible, isWide, type Leg, type Month, type Passengers, passengersOf, sameText, sayOne, sayPassengers, TIMES, type Trips } from "./question.ts";
-import { type Here, KEPT_MS, Searches, type Seen } from "./searches.ts";
+import { CABINS, canMeet, checkDays, checkLegs, type Choices, codeOf, codesOf, currencyOf, dayOf, daysOf, flexibleLegs, headcount, isFlexible, isWide, type Leg, type Month, onDay, type Passengers, passengersOf, sameText, sayOne, sayPassengers, TIMES, type Trips } from "./question.ts";
+import { type Here, KEPT_MS, Searches, type Seen, type Together } from "./searches.ts";
 import type { AskedDetails, AskedMonth, AskedPlaces, AskedResults, AskedTrips } from "./server.ts";
 import { Paused, sayWhy, Tell, type Why, whyOf } from "./tell.ts";
 import { and, count, type Line, own, plain, whole } from "./text.ts";
-import { type Coverage, coverage, type Flown, type Found, grouped, mostStops, type Sort, sorted, stopsOf, type Trip } from "./trips.ts";
-import { addMonth, HOUR, MINUTE, sayDay, sayLength, sayLongDay, sayMoment, sayWait, todayIn, weekday } from "./when.ts";
+import { type Coverage, coverage, type Flown, type Found, grouped, inAll, mostStops, type Sort, sorted, stopsOf, type Trip } from "./trips.ts";
+import { addDays, addMonth, type Day, daysBetween, HOUR, MINUTE, sayDay, sayLength, sayLongDay, sayMoment, sayWait, todayIn, weekday } from "./when.ts";
 
 /** So long a call waits for its search, from when it came: assistants give up after about a minute */
 export const PATIENCE = 50_000;
@@ -25,13 +26,17 @@ export const SIZES = { search: 3_500, results: 2_500 } as const;
 const MOST_LINES = 10;
 /** Other dates of a line, besides the ones it's shown with */
 const MOST_DATES = 3;
+/** The best trips of several days together */
+const MOST_OF_DAYS = 5;
 
+const sayAge = (ms: number): string => (ms < MINUTE ? "" : `, ${ms < HOUR ? sayWait(ms - (ms % MINUTE)) : "over an hour"} ago`);
 const NOTHING_HERE = "That doesn't show that there are none";
 const RESEARCH = "Prices are for research, not an offer: check with the airline.";
 const FLEXIBLE = "±1 or ±2 days can miss cheaper trips. For the best price, search the dates you like as exact ones, and one city at a time.";
 const WIDE = "A wide search: prices can be far too high, because Matrix stops before it has looked at everything. Ask again with one or two cities a leg, or exact dates.";
 
-type Asked = { question: Trips | Month; names: Record<string, string> };
+/** With what the places in it are: their names, their cities, and the zone of the first, if Matrix gives one. `days`: those of a question that's a search for each, in their order */
+type Asked = { question: Trips | Month; names: Record<string, string>; cities?: Record<string, string>; zone?: string; days?: Day[] };
 type Result = { what: "trips"; found: Found; seen: Coverage; missing?: Why } | { what: "month"; month: Months };
 type Done = Extract<Seen<Asked, Result>, { state: "done" }>;
 
@@ -75,6 +80,9 @@ export class Answers {
     if (extra && extra.length) throw new Tell(`A link already says ${and([...extra])}. Give the link alone, or the legs with everything else.`);
     const { question, unknown }: { question: Trips; unknown: string[] } = asked.link ? questionOf(asked.link) : { question: { what: "trips", legs: asked.legs!.map(legOf), ...choicesOf(asked) }, unknown: [] };
     checkLegs(question.legs);
+    const legs = flexibleLegs(question).map((i) => `leg ${i + 1}`);
+    // Each day is a search of its own, and two legs with five would be 25 of them. A link is asked as Matrix's page would
+    if (!asked.link && legs.length > 1) throw new Tell(`Days either way go on one leg at a time, because each day is a search of its own. Ask first with flex_days on ${legs[0]} only, the others on their dates. Then on ${legs.slice(1).join(", then on ")}, with the cheapest day found so far for the others.`);
     if (asked.link) return this.ask(question, unknown.length > 0 && `This link also has ${and(unknown.slice(0, 10))}, which this server doesn't know. The search is made without that, so it can differ from the one on Matrix.`, by);
     return this.ask(question, !isAnybody(asked.passengers) && NOBODY_GIVEN, by);
   }
@@ -100,6 +108,11 @@ export class Answers {
   async results(asked: AskedResults): Promise<string> {
     const by = this.now() + PATIENCE;
     const id = asked.search.trim().toLowerCase();
+    const together = this.searches.together(id);
+    if (together) {
+      if (Object.entries(asked).some(([name, v]) => name !== "search" && v !== undefined)) throw new Tell(`Search ${id} is several, one for each day. Sort and filter one of them: ${together.ids.map((one, i) => `${one} for ${sayDay(together.asked.days![i]!)}`).join(", ")}.`);
+      return this.sayByDay(id, await this.waitForAll(together, by), false);
+    }
     const seen = await this.searches.wait(id, by);
     if (!seen) throw new Tell(notKept(id));
     if (seen.state !== "done") return sayUnfinished(id, seen, this.now());
@@ -136,23 +149,46 @@ export class Answers {
   // Asking
 
   private async ask(question: Trips | Month, note: Line, by: number): Promise<string> {
+    if (question.what === "trips" && flexibleLegs(question).length === 1) return this.askByDay(question, note, by);
     const text = sameText(question);
     // Joined before anything is looked up or counted
-    const id = this.searches.same(text) ?? this.searches.enter(text, { question, names: await this.check(question, by) });
+    let id = this.searches.same(text);
+    if (id === undefined) {
+      this.matrix.ready(question.what === "month" ? "calendar" : "search");
+      id = this.searches.enter(text, { question, ...(await this.check(question, by)) });
+    }
     const seen = await this.searches.wait(id, by);
     if (!seen) throw new Tell(notKept(id));
     if (seen.state !== "done") return [sayUnfinished(id, seen, this.now()), note].filter(Boolean).join(" ");
     return this.say(id, seen, note);
   }
 
-  /** All that can be wrong with a question, found out before a search is spent on it. The names of its codes. */
-  private async check(question: Trips | Month, by: number): Promise<Record<string, string>> {
-    this.matrix.ready(question.what === "month" ? "calendar" : "search");
+  /** Matrix's own days either way were seen to give nothing, or four times the price, where the exact dates had cheap trips: docs/matrix.md. So each day is asked by itself, the one asked for first, then the nearest. */
+  private async askByDay(question: Trips, note: Line, by: number): Promise<string> {
+    const [leg] = flexibleLegs(question) as [number];
+    const { date } = question.legs[leg]!;
+    const places = await this.check(question, by);
+    const days = daysOf(question, leg, places.zone, this.now()).can.sort((a, b) => Math.abs(daysBetween(date, a)) - Math.abs(daysBetween(date, b)));
+    const parts = days.map((day) => onDay(question, leg, day)).map((one) => ({ question: sameText(one), asked: { question: one, ...places } }));
+    // What's there already is told also when nothing more can be asked now
+    if (!parts.some((part) => this.searches.same(part.question))) this.matrix.ready("search");
+    const id = this.searches.enterTogether(sameText(question), { question, ...places, days }, parts);
+    return this.sayByDay(id, await this.waitForAll(this.searches.together(id)!, by), note);
+  }
+  /** Until none of them is under way any more, or `by` has come */
+  private async waitForAll(together: Together<Asked>, by: number): Promise<Together<Asked>> {
+    for (const id of together.ids) await this.searches.wait(id, by);
+    return together;
+  }
+
+  /** All that can be wrong with a question, found out before a search is spent on it. What the places in it are. */
+  private async check(question: Trips | Month, by: number): Promise<Omit<Asked, "question">> {
     const codes = question.what === "month" ? [question.from, question.to] : question.legs.flatMap(({ from, to }) => [...from, ...to]);
     const places: Record<string, Place> = {};
     for (const code of [...codes, ...(question.salesCity ? [question.salesCity] : [])]) places[code] ??= await this.place(code, by);
-    checkDays(question.what === "month" ? [question.start] : question.legs.map(({ date }) => date), places[codes[0]!]!.zone, this.now());
-    return Object.fromEntries(Object.entries(places).map(([code, place]) => [code, sayPlace(place)]));
+    const { zone } = places[codes[0]!]!;
+    checkDays(question.what === "month" ? [question.start] : question.legs.map(({ date }) => date), zone, this.now());
+    return { names: Object.fromEntries(Object.entries(places).map(([code, place]) => [code, sayPlace(place)])), cities: Object.fromEntries(Object.entries(places).map(([code, { city }]) => [code, city])), ...(zone && { zone }) };
   }
   private async place(code: string, by: number): Promise<Place> {
     const place = await this.places.byCode(code, by);
@@ -163,8 +199,7 @@ export class Answers {
   // Saying
 
   private say(id: string, { at, asked, result }: Done, note: Line): string {
-    const age = this.now() - at;
-    const made = `Search ${id}, made ${sayMoment(at)}${age < MINUTE ? "" : `, ${age < HOUR ? sayWait(age - (age % MINUTE)) : "over an hour"} ago`}.`;
+    const made = `Search ${id}, made ${sayMoment(at)}${sayAge(this.now() - at)}.`;
     const { question, names } = asked;
     if (question.what === "month") return sayMonth(made, question, names, (result as Extract<Result, { what: "month" }>).month, note);
     const { found, seen, missing } = result as Extract<Result, { what: "trips" }>;
@@ -183,7 +218,62 @@ export class Answers {
       sayCoverage(seen, names),
       isFlexible(question) && FLEXIBLE,
     ];
-    return sayGroups(id, found, question, groups, 0, before, [last], SIZES.search, "");
+    return sayGroups(id, found, asked, groups, 0, before, [last], SIZES.search, "");
+  }
+
+  /** One question as a search for each day: how they compare, then the best trips of all of them. */
+  private sayByDay(id: string, { asked, ids }: Together<Asked>, note: Line): string {
+    const now = this.now();
+    const [question, days] = [asked.question as Trips, asked.days!];
+    const { pax } = question;
+    const [leg] = flexibleLegs(question) as [number];
+    const { date, minus, plus } = question.legs[leg]!;
+    const all = ids.map((one, i): OneDay => {
+      const seen = this.searches.look(one);
+      return { id: one, day: days[i]!, went: seen?.state === "done" ? { state: "done", at: seen.at, ...(seen.result as Extract<Result, { what: "trips" }>) } : seen };
+    });
+    const { can } = daysOf({ ...question, legs: question.legs.map((l, i) => (i === leg ? { ...l, minus: minus + 1, plus: plus + 1 } : l)) }, leg, asked.zone, now);
+    const { known, comparable, cheapest, usual, open, unknown, goesOn } = compare(all, date, (day) => can.includes(day), now);
+    const [best] = cheapest;
+    const isUsual = cheapest.some(({ day }) => day === date);
+
+    const row = ({ day, id, went }: OneDay): string => {
+      const its = known.find((one) => one.day === day);
+      const head = `- ${weekday(day)} ${sayDay(day)}${day === date ? ", the day asked for" : ""}: `;
+      if (!its) return `${head}${went?.state === "asking" ? "searching now" : went?.state === "waiting" ? "in line" : "not known"}`;
+      const against = day === date ? undefined : !comparable.includes(its) ? "in another currency, so not compared" : usual !== undefined && (difference(its.best.total, usual) ?? "the same");
+      return `${head}${[sayPrice(its.found, its.best, pax), against, count(its.found.count, "trip")].filter(Boolean).join(", ")} (search ${id}) ${sayMissing(its.found, its.missing, now) || ""}`.trim();
+    };
+    const times = all.flatMap(({ went }) => (went && "at" in went ? [went.at] : [])).sort((a, b) => a - b);
+    const [from, to] = [times[0], times.at(-1)].map((at) => at !== undefined && sayMoment(at));
+    const waitMs = Math.max(10_000, ...open.map(({ went }) => (went && "waitMs" in went ? went.waitMs : 0)));
+    const notAsked = Array.from({ length: minus + plus + 1 }, (_, n) => addDays(date, n - minus)).filter((day) => !days.includes(day));
+    const limits = unknown.has(GAVE_NONE) && limitsOf(question).join(", ");
+    const link = best && linkTo(onDay(question, leg, best.day), asked.names);
+    const before: Line[] = [
+      open.length > 0 && `Still searching: ${all.length - open.length} of ${count(all.length, "day")} done. That's normal, because each is a search of its own. It goes on by itself. Get the rest with fares_results, search ${id}, in about ${Math.ceil(waitMs / 10_000) * 10} seconds.`,
+      isWide(onDay(question, leg, date)) && WIDE,
+      best && `Cheapest of the days known: ${and(cheapest.map(({ day }) => sayDay(day)))}, ${sayPrice(best.found, best.best, pax)}${sayEach(best.found, best.best, pax)}${usual === undefined || isUsual ? "" : `, ${difference(best.best.total, usual)} than on ${sayDay(date)}`}.${goesOn.length ? ` Days ${goesOn.join(" or ")} than these weren't looked at, and can be cheaper.` : ""}`,
+      ...[...unknown].map(([why, some]) => `Not known for ${and(some.map(sayDay))}: ${why}${why.endsWith(".") ? "" : "."}`),
+      unknown.size > 0 && `That doesn't show that there are no flights then, or that another day saves nothing.${limits ? ` What can have left trips out: ${limits}.` : ""}`,
+      notAsked.length > 0 && `Not asked: ${and(notAsked.map(sayDay))}, because a day that's over, too far ahead or on the wrong side of another leg can't be.`,
+      `Search ${id}, each day of leg ${leg + 1} by itself${from ? `, made ${from}${from === to ? "" : ` to ${to}`}${sayAge(now - times[0]!)}` : ""}. ${sayChoices(question)}`,
+      note,
+      sayLegs(question, asked.names),
+      ...[...all].sort((a, b) => (a.day < b.day ? -1 : 1)).map(row),
+      sayCoverage(inAll(known.map(({ seen }) => seen)), asked.names),
+    ];
+    const after = `${RESEARCH}${link ? ` The cheapest day on Matrix: ${link}` : ""}`;
+    if (!best) return whole([...before, after]);
+
+    const owners = new Map(comparable.flatMap((one) => one.found.trips.map((trip) => [trip, one.id] as const)));
+    const found = { currency: best.found.currency, names: Object.assign({}, ...comparable.map((one) => one.found.names)) as Record<string, string> };
+    const groups = grouped(sorted([...owners.keys()]));
+    const answer = (n: number): Line[] => {
+      const shown = groups.slice(0, n);
+      return [...before, "The best trips of these days:", ...shown.map((g) => sayGroup((t) => `${owners.get(t)}-${t.n}`, found, asked, g, Infinity)), "More of a day, sorted or filtered: fares_results with its own search.", sayAirports(question, found.names, shown), after];
+    };
+    return fitting(answer, Math.min(MOST_OF_DAYS, groups.length), SIZES.search);
   }
 
   private async sayMore(id: string, { at, asked }: Done, { found, seen, missing }: Extract<Result, { what: "trips" }>, choices: Pick<AskedResults, "sort" | "max_stops" | "airline" | "place" | "after" | "same_as">, by: number): Promise<string> {
@@ -199,7 +289,7 @@ export class Answers {
     if (!found.count) return whole([sayNone(question), ...head]);
     const sort: Sort = choices.sort ?? "price";
     const all = sorted(found.trips, sort);
-    if (choices.same_as !== undefined) return this.sayDates(id, found, question, all, choices.same_as, head);
+    if (choices.same_as !== undefined) return this.sayDates(id, found, asked, all, choices.same_as, head);
 
     const airlines = choices.airline === undefined ? undefined : airlinesOf(found, choices.airline);
     const place = choices.place === undefined ? undefined : codeOf(choices.place, "place");
@@ -214,7 +304,7 @@ export class Answers {
     if (choices.after !== undefined && !from) throw new Tell(`${plain(choices.after, 20)} isn't in this list. Give the last trip that was shown, with the same choices as then.`);
     const filters = chosen && `Only trips ${chosen}: ${fits.length} of ${all.length}, so ${hidden} hidden.${unsure ? ` Not known for ${unsure} more, because ${why}` : ""}`;
     if (from >= groups.length) return whole([...head, filters, "That was the last one: there are no more in this search."]);
-    return sayGroups(id, found, question, groups, from, [...head, filters, `Sorted by ${sort}${sort === "duration" ? ", all legs together" : ""}.`], [RESEARCH], SIZES.results, sayAgain(choices));
+    return sayGroups(id, found, asked, groups, from, [...head, filters, `Sorted by ${sort}${sort === "duration" ? ", all legs together" : ""}.`], [RESEARCH], SIZES.results, sayAgain(choices));
   }
 
   /** Those that go through a place, also where they only stop. A city is all of its airports, so the city of each is looked up; where that can't be done, it isn't known. */
@@ -254,13 +344,13 @@ export class Answers {
   }
 
   /** Every set of dates with the same price and flights. */
-  private sayDates(id: string, found: Found, question: Trips, all: Trip[], as: string, head: Line[]): string {
+  private sayDates(id: string, found: Found, asked: Asked, all: Trip[], as: string, head: Line[]): string {
     const n = numberIn(id, as);
     const group = grouped(all).find((g) => g.some((t) => t.n === n));
     if (!group) throw new Tell(`There's no trip ${plain(as, 20)}. ${HOW_IDS}`);
     const shown = group.find((t) => t.n === n)!;
     const dates = byDate(group).map((t) => `${sayDates(t)} (${id}-${t.n})`);
-    return whole([...head, `The same price and flights as ${id}-${n} on ${count(dates.length, "set")} of dates. Only these sets, not a mix of them:`, sayTrip(id, found, question, shown), dates.join("; "), RESEARCH], SIZES.results);
+    return whole([...head, `The same price and flights as ${id}-${n} on ${count(dates.length, "set")} of dates. Only these sets, not a mix of them:`, sayTrip(`${id}-${n}`, found, asked, shown), dates.join("; "), RESEARCH], SIZES.results);
   }
 }
 
@@ -375,10 +465,15 @@ function limitsOf({ legs, cabin, extraStops, maxStops, airportChanges, onlyAvail
     on("extension", (l) => l.extension),
   ].filter((limit) => limit !== false);
 }
+/** With the next question to ask. What helped was seen: docs/matrix.md, "Days either way" */
 function sayNone(question: Trips): string {
-  const isNarrow = !isFlexible(question) && question.legs.every(({ from, to }) => from.length * to.length === 1);
-  const limits = limitsOf(question);
-  return `0 trips: Matrix gave none. ${NOTHING_HERE}. ${limits.length ? `Limits: ${limits.join(", ")}. Ask with fewer of them. ` : ""}${isNarrow ? "Check the codes and the dates, or try another day." : "It stops after about 45 seconds, and wide searches often end with nothing. Ask with fewer cities, then with exact dates."}`;
+  const limits = limitsOf(question).join(", ");
+  const none = `0 trips: Matrix gave none. ${NOTHING_HERE}.`;
+  const next = question.legs.some(({ from, to }) => from.length * to.length > 1)
+    ? "It stops after about 45 seconds, and wide searches often end with nothing. Next: one city for each leg, with exact dates."
+    : isFlexible(question) && "With days either way it can give nothing where exact dates have trips, so this also doesn't show whether another day is cheaper. Next: give the legs instead of the link, with flex_days on one leg at a time. Each day is then asked by itself.";
+  if (next) return `${none} ${next}${limits && ` If that gives none either, ask with fewer limits. Now: ${limits}.`}`;
+  return `${none} ${limits && `Limits: ${limits}. Ask with fewer of them. `}Check the codes and the dates, or try another day.`;
 }
 function sayMissing({ count: all, trips, unread }: Found, missing: Why | undefined, now: number): Line {
   const here = trips.length + unread;
@@ -409,7 +504,7 @@ function sayTrouble(trouble: Tell, now: number): string {
 
 const money = (currency: string, amount: string): string => `${currency} ${amount}`;
 /** For everybody, and it says so */
-function sayPrice({ currency }: Found, { total }: Trip, pax: Passengers): string {
+function sayPrice({ currency }: Pick<Found, "currency">, { total }: Trip, pax: Passengers): string {
   const all = headcount(pax);
   return `${money(currency, total)}${all > 1 ? ` for all ${all}` : ""}`;
 }
@@ -424,7 +519,6 @@ const WARNINGS: Record<string, string> = {
   RISKY_CONNECTION: "risky connection",
   TIGHT_CONNECTION: "tight connection",
   CHANGE_OF_AIRPORT_SLICE: "change of airport",
-  CHANGE_OF_AIRPORT_TRIP: "a leg starts at another airport than the one before ended",
   CHANGE_OF_TERMINAL: "change of terminal",
   PROP_PLANE: "propeller plane",
   SMALL_PROP_PLANE: "small propeller plane",
@@ -432,7 +526,7 @@ const WARNINGS: Record<string, string> = {
 };
 const sayWarning = (code: string): string => WARNINGS[code] ?? code.toLowerCase().replaceAll("_", " ");
 const sayCabin = (code: string): string => (Object.hasOwn(CABINS, code) ? CABINS[code as keyof typeof CABINS] : code.toLowerCase());
-const airlineOf = ({ names }: Found, code: string): string => names[`airline ${code}`] ?? code;
+const airlineOf = ({ names }: Pick<Found, "names">, code: string): string => names[`airline ${code}`] ?? code;
 /** "12 May 07:15": the date always stands with the time */
 const sayTime = (time: string): string => `${sayDay(time.slice(0, 10))} ${time.slice(11)}`;
 
@@ -457,34 +551,49 @@ const byDate = (group: Trip[]): Trip[] => {
   return all.filter((t, i) => !i || leaves(t) !== leaves(all[i - 1]!));
 };
 
-const sayTrip = (id: string, found: Found, { pax, cabin }: Trips, trip: Trip): string =>
-  [`${id}-${trip.n}: ${[sayPrice(found, trip, pax), trip.airlines.map((a) => airlineOf(found, a)).join(", "), ...trip.warnings.map(sayWarning)].filter(Boolean).join(" · ")}`, ...trip.legs.map((l) => `  ${sayLeg(l, cabin)}`)].join("\n");
+/** Where a trip goes on from another airport, unless the question asks for just that. Matrix marks both the same, also what was asked for */
+function sayAirportChanges({ legs }: Trip, { question, cities = {} }: Asked): string[] {
+  const asked = (question as Trips).legs;
+  const isOdd = (i: number, next: number): boolean => legs[i]!.to !== legs[next]!.from && canMeet(asked[i]!.to, asked[next]!.from, cities);
+  const last = legs.length - 1;
+  return [legs.slice(1).some((_, i) => isOdd(i, i + 1)) && "a leg starts at another airport than the one before ended", last > 0 && isOdd(last, 0) && "it ends at another airport than it began"].filter((text) => text !== false);
+}
+const sayTrip = (id: string, found: Pick<Found, "currency" | "names">, asked: Asked, trip: Trip): string => {
+  const { pax, cabin } = asked.question as Trips;
+  return [`${id}: ${[sayPrice(found, trip, pax), trip.airlines.map((a) => airlineOf(found, a)).join(", "), ...sayAirportChanges(trip, asked)].filter(Boolean).join(" · ")}`, ...trip.legs.map((l) => `  ${sayLeg(l, cabin)}`)].join("\n");
+};
 
 /** One line of the list: a trip, and on which other dates it's the same. */
-function sayGroup(id: string, found: Found, question: Trips, group: Trip[]): string {
+function sayGroup(idOf: (trip: Trip) => string, found: Pick<Found, "currency" | "names">, asked: Asked, group: Trip[], most = MOST_DATES): string {
   const [first, ...others] = byDate(group) as [Trip, ...Trip[]];
-  if (!others.length) return sayTrip(id, found, question, first);
-  const more = others.length - MOST_DATES;
-  return `${sayTrip(id, found, question, first)}\n  The same on ${count(others.length, "other set")} of dates: ${others.slice(0, MOST_DATES).map((t) => `${sayDates(t)} (${id}-${t.n})`).join("; ")}${more > 0 ? `, and ${more} more: same_as ${id}-${first.n}` : ""}`;
+  if (!others.length) return sayTrip(idOf(first), found, asked, first);
+  const more = others.length - most;
+  return `${sayTrip(idOf(first), found, asked, first)}\n  The same on ${count(others.length, "other set")} of dates: ${others.slice(0, most).map((t) => `${sayDates(t)} (${idOf(t)})`).join("; ")}${more > 0 ? `, and ${more} more: same_as ${idOf(first)}` : ""}`;
+}
+/** The names of airports that weren't in the question */
+function sayAirports({ legs }: Trips, names: Record<string, string>, shown: Trip[][]): Line {
+  const asked = new Set(legs.flatMap((l) => [...l.from, ...l.to]));
+  const codes = [...new Set(shown.flatMap(([t]) => t!.legs.flatMap((l) => [l.from, l.to, ...(l.stops ?? [])])))].filter((code) => !asked.has(code) && names[code]);
+  return codes.length > 0 && `Airports: ${codes.map((code) => `${code} ${names[code]}`).join(", ")}.`;
 }
 
-/** As many as fit, at least one, and how to get the rest. `again`: the choices to repeat for that */
-function sayGroups(id: string, found: Found, question: Trips, groups: Trip[][], from: number, before: Line[], after: Line[], most: number, again: string): string {
-  const airports = (shown: Trip[][]): Line => {
-    const asked = new Set(question.legs.flatMap((l) => [...l.from, ...l.to]));
-    const codes = [...new Set(shown.flatMap(([t]) => t!.legs.flatMap((l) => [l.from, l.to, ...(l.stops ?? [])])))].filter((code) => !asked.has(code) && found.names[code]);
-    return codes.length > 0 && `Airports: ${codes.map((code) => `${code} ${found.names[code]}`).join(", ")}.`;
-  };
+/** The most that fit, at least one */
+function fitting(answer: (n: number) => Line[], most: number, characters: number): string {
+  let n = Math.min(1, most);
+  while (n < most && answer(n + 1).filter(Boolean).join("\n").length <= characters) n++;
+  return whole(answer(n));
+}
+/** As many as fit, and how to get the rest. `again`: the choices to repeat for that */
+function sayGroups(id: string, found: Found, asked: Asked, groups: Trip[][], from: number, before: Line[], after: Line[], most: number, again: string): string {
+  const idOf = (t: Trip): string => `${id}-${t.n}`;
   const answer = (n: number): Line[] => {
     const shown = groups.slice(from, from + n);
     const left = groups.length - from - n;
     // Any trip of the last group would do
     const last = byDate(shown.at(-1)!)[0]!;
-    return [...before, ...shown.map((g) => sayGroup(id, found, question, g)), left > 0 && `${count(left, "more line")}: fares_results with search ${id}, after ${id}-${last.n}${again}.`, airports(shown), ...after];
+    return [...before, ...shown.map((g) => sayGroup(idOf, found, asked, g)), left > 0 && `${count(left, "more line")}: fares_results with search ${id}, after ${idOf(last)}${again}.`, sayAirports(asked.question as Trips, found.names, shown), ...after];
   };
-  let n = 1;
-  while (n < MOST_LINES && from + n < groups.length && answer(n + 1).filter(Boolean).join("\n").length <= most) n++;
-  return whole(answer(n));
+  return fitting(answer, Math.min(MOST_LINES, groups.length - from), most);
 }
 const sayAgain = (choices: Pick<AskedResults, "sort" | "max_stops" | "airline" | "place">): string => {
   const given = (["sort", "max_stops", "airline", "place"] as const).filter((name) => choices[name] !== undefined);

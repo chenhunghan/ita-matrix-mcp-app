@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, vi } from "vitest";
 import { Answers } from "../../src/answers.ts";
 import { openKept } from "../../src/local/files.ts";
+import { linkTo } from "../../src/matrix/link.ts";
+import type { Leg, Trips } from "../../src/question.ts";
 import type { AskedTrips } from "../../src/server.ts";
 import { inTurn, Matrix } from "../../src/matrix/ask.ts";
 import { send } from "../../src/matrix/send.ts";
@@ -34,6 +36,9 @@ export function memory(now?: () => number) {
 /** A day that's neither over nor too far ahead, whenever the tests run on a real clock */
 export const SOON = new Date(Date.now() + 100 * 86_400_000).toISOString().slice(0, 10);
 export const LEG = { from: ["VIE"], to: ["BKK"], date: "2027-05-12" };
+/** What a person copies from Matrix's page. The only way to its own days either way, on more than one leg */
+export const linkOf = (legs: Partial<Leg>[], more: Partial<Trips> = {}): string =>
+  linkTo({ what: "trips", legs: legs.map((leg) => ({ ...LEG, minus: 0, plus: 0, arrive: false, times: [], routing: "", extension: "", ...leg })), pax: { adults: 1 }, cabin: "COACH", extraStops: 1, airportChanges: true, onlyAvailable: true, ...more }, {})!;
 export const idOf = (text: string): string => /(?:Search |\(id |search )([a-z0-9]{5})\b/.exec(text)![1]!;
 
 /** The program's parts over the imitated Matrix, in memory only. Time stands still but for what the test lets pass. */

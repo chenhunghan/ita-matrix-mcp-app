@@ -333,7 +333,7 @@ describe("a link to Matrix", () => {
 
   test("a search by link is the same as one by legs, and joins it", async () => {
     const at = program();
-    const text = await at.search({ legs: [{ ...LEG, flex_days: 1 }], passengers: { adults: 2 }, currency: "EUR" });
+    const text = await at.search({ passengers: { adults: 2 }, currency: "EUR" });
     const link = /https:\S+$/.exec(text)![0];
     expect(idOf(await at.search({ link }))).toBe(idOf(text));
     expect(at.matrix.asked.filter((a) => a === "search")).toHaveLength(1);

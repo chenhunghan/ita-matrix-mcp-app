@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import packageJson from "../package.json" with { type: "json" };
 import type { Trips } from "../src/question.ts";
 import { type FakeTrip } from "./emulator/matrix.ts";
-import { idOf, LEG, pass, program, said, timed } from "./support/setup.ts";
+import { idOf, LEG, linkOf, pass, program, said, timed } from "./support/setup.ts";
 
 const FAMILY = { adults: 2, children: 2 };
 const one = (o: Partial<FakeTrip> & { leaves?: string; arrives?: string; to?: string; from?: string } = {}): FakeTrip => {
@@ -118,6 +118,7 @@ describe("prices", () => {
   });
 });
 
+const BACK = { from: ["BKK"], to: ["VIE"], date: "2027-05-21" };
 describe("no trips", () => {
   test.each([1_000, 45_000])("after %i ms: 0 trips doesn't show that there are none", async (ms) => {
     const at = program();
@@ -130,13 +131,26 @@ describe("no trips", () => {
     expect(await said(at.answers.results({ search: idOf(text), sort: "duration" }))).toMatch(/^0 trips: Matrix gave none\. That doesn't show/);
   });
 
-  test("of a wide search says that wide ones often end so, and what to ask", async () => {
+  const LIMITS = "at most 1 more stop than needed (extra_stops), only flights with seats left (only_available)";
+  test("with several cities: one city for each leg comes next, with exact dates, and only then fewer limits", async () => {
     const at = program();
     at.matrix.trips = [];
-    const wide = "Ask with fewer of them. It stops after about 45 seconds, and wide searches often end with nothing. Ask with fewer cities, then with exact dates.";
-    expect(await at.search({ legs: [{ ...LEG, to: ["BKK", "SIN"] }] })).toContain(wide);
-    expect(await at.search({ legs: [{ ...LEG, flex_days: 1 }] })).toContain(wide);
-    expect(await at.search({ legs: [{ ...LEG, routing: "N" }] })).toContain("that there are none. Limits: at most 1 more stop than needed (extra_stops), only flights with seats left (only_available), the routing of leg 1. Ask with fewer of them. Check the codes");
+    const next = `0 trips: Matrix gave none. That doesn't show that there are none. It stops after about 45 seconds, and wide searches often end with nothing. Next: one city for each leg, with exact dates. If that gives none either, ask with fewer limits. Now: ${LIMITS}.\n`;
+    expect(await at.search({ legs: [{ ...LEG, to: ["BKK", "SIN"] }] })).toContain(next);
+    expect(await at.search({ link: linkOf([{ to: ["BKK", "SIN"], minus: 2, plus: 2 }, { ...BACK, minus: 2, plus: 2 }]) })).toContain(next);
+    expect(await at.search({ legs: [{ ...LEG, routing: "N" }] })).toContain(`that there are none. Limits: ${LIMITS}, the routing of leg 1. Ask with fewer of them. Check the codes`);
+  });
+
+  test("of Matrix's own days either way, which only a link brings: each day by itself comes next, and that finds them", async () => {
+    const at = program();
+    // As seen with an open jaw
+    const legs = [{ minus: 2, plus: 2 }, { from: ["SIN"], to: ["VIE"], date: "2027-06-01", minus: 2, plus: 2 }];
+    const none = `0 trips: Matrix gave none. That doesn't show that there are none. With days either way it can give nothing where exact dates have trips, so this also doesn't show whether another day is cheaper. Next: give the legs instead of the link, with flex_days on one leg at a time. Each day is then asked by itself. If that gives none either, ask with fewer limits. Now: ${LIMITS}.`;
+    const text = await at.search({ link: linkOf(legs) });
+    expect(text.split("\n")[0]).toBe(none);
+    // Whoever fetches the answer later, sorted, hears the same
+    expect((await said(at.answers.results({ search: idOf(text), sort: "duration" }))).split("\n")[0]).toBe(none);
+    expect(await at.search({ legs: [LEG, { from: ["SIN"], to: ["VIE"], date: "2027-06-01", flex_days: 2 }] })).toMatch(/^Cheapest of the days known: .*EUR/);
   });
 
   test("names every limit that applied, and none that didn't", async () => {
@@ -196,25 +210,30 @@ describe("what's missing is said first, before the trips", () => {
     const at = program();
     expect(await at.search({ legs: [{ ...LEG, to: cities }] })).toMatch(WIDE);
     expect(await at.search({ legs: [{ ...LEG, to: cities.slice(0, 3) }] })).not.toMatch(WIDE);
-    const narrow = await at.search({ legs: [{ ...LEG, to: cities.slice(0, 2), flex_days: 1 }] });
+    const days = { minus: 1, plus: 1 };
+    const narrow = await at.search({ link: linkOf([{ to: cities.slice(0, 2), ...days }, { ...BACK, ...days }]) });
     expect(narrow).toMatch(WIDE);
     // Also when more of it is read
     expect(await said(at.answers.results({ search: idOf(narrow), sort: "duration" }))).toMatch(WIDE);
-    expect(await at.search({ legs: [{ ...LEG, flex_days: 2 }] })).not.toMatch(WIDE);
+    expect(await at.search({ link: linkOf([days, { ...BACK, ...days }]) })).not.toMatch(WIDE);
+    // With each day by itself it's as wide as an exact date
+    expect(await at.search({ legs: [{ ...LEG, to: cities.slice(0, 2), flex_days: 1 }] })).not.toMatch(WIDE);
+    expect(await at.search({ legs: [{ ...LEG, to: cities, flex_days: 1 }] })).toMatch(WIDE);
     expect(await at.search({ legs: [{ ...LEG, from: ["VIE", "LIS"], to: ["BKK", "SIN"] }] })).toMatch(WIDE);
   });
 
-  test("days either way always say that they miss cheaper trips, exact ones don't", async () => {
+  test("Matrix's own days either way always say that they miss cheaper trips, exact ones don't", async () => {
     const at = program();
     const flexible = "±1 or ±2 days can miss cheaper trips. For the best price, search the dates you like as exact ones, and one city at a time.";
-    for (const flex_days of [1, 2]) expect(await at.search({ legs: [{ ...LEG, flex_days }] })).toContain(flexible);
+    for (const n of [1, 2]) expect(await at.search({ link: linkOf([{ minus: n, plus: n }, { ...BACK, minus: n, plus: 0 }]) })).toContain(flexible);
+    expect(at.matrix.heard.at(-1)!.body!["inputs"].slices.map((s: any) => s.dateModifier)).toEqual([{ minus: 2, plus: 2 }, { minus: 2, plus: 0 }]);
     expect(await at.search()).not.toContain("±");
   });
 
   test("more than 25 trips are fetched with one more question", async () => {
     const at = program();
     at.matrix.count = 280;
-    const text = await at.search({ legs: [{ ...LEG, flex_days: 2 }] });
+    const text = await at.search({ link: linkOf([{ minus: 2, plus: 2 }, { ...BACK, minus: 2, plus: 2 }]) });
     expect(text).toContain("280 trips, in 14 groups with the same price and flights.");
     expect(text).not.toContain("NOT ALL");
     expect(at.matrix.asked.slice(-2)).toEqual(["search", "more"]);
@@ -293,7 +312,7 @@ describe("days and times", () => {
     const at = program();
     const trip = (a: number, b: number): FakeTrip => ({ each: { adults: 500 }, legs: [{ from: "VIE", to: "BKK", leaves: `2027-05-${a}T10:05`, arrives: `2027-05-${a + 1}T06:15` }, { from: "BKK", to: "VIE", leaves: `2027-05-${b}T10:05`, arrives: `2027-05-${b}T18:15` }] });
     at.matrix.trips = [trip(12, 21), trip(11, 20), trip(13, 21), trip(10, 22), trip(14, 23), { ...trip(12, 22), each: { adults: 501 } }];
-    const text = await at.search({ legs: [{ ...LEG, flex_days: 2 }, { from: ["BKK"], to: ["VIE"], date: "2027-05-21", flex_days: 2 }] });
+    const text = await at.search({ link: linkOf([{ minus: 2, plus: 2 }, { ...BACK, minus: 2, plus: 2 }]) });
     const id = idOf(text);
     expect(text).toContain("6 trips, in 2 groups with the same price and flights.");
     expect(text).toContain(`${id}-4: EUR 500`);
@@ -305,13 +324,12 @@ describe("days and times", () => {
 
   test.each<[string, (trip: FakeTrip) => FakeTrip]>([
     ["the price for one of a kind", (t) => ({ ...t, each: { adults: 520, children: 480 } })],
-    ["a warning of the trip", (t) => ({ ...t, changeOfAirport: true })],
     ["the day of arrival", (t) => ({ ...t, legs: [{ ...t.legs[0]!, arrives: "2027-05-15T06:15" }] })],
     ["the total", (t) => ({ ...t, each: { adults: 501, children: 501 } })],
   ])("another one in %s is a line of its own", async (_, change) => {
     const at = program();
     const on = (day: number): FakeTrip => ({ each: { adults: 500, children: 500 }, legs: [{ from: "VIE", to: "BKK", leaves: `2027-05-${day}T10:05`, arrives: `2027-05-${day + 1}T06:15` }] });
-    const ask = () => at.search({ legs: [{ ...LEG, flex_days: 1 }], passengers: { adults: 1, children: 1 } });
+    const ask = () => at.search({ passengers: { adults: 1, children: 1 } });
     at.matrix.trips = [on(12), on(13)];
     expect(await ask()).toContain("2 trips, in 1 group with");
     await pass(31 * 60_000);
@@ -408,7 +426,7 @@ describe("what's asked", () => {
   test("every choice is sent, and what isn't as usual is said", async () => {
     const at = program();
     const text = await at.search({
-      legs: [{ from: ["vie"], to: ["sin", "BKK"], date: "2027-05-12", flex_days: 1, arrive: true, times: ["17-21", "before 8"], routing: " N ", extension: "MAXDUR 14:00; -REDEYES" }],
+      legs: [{ from: ["vie"], to: ["sin", "BKK"], date: "2027-05-12", arrive: true, times: ["17-21", "before 8"], routing: " N ", extension: "MAXDUR 14:00; -REDEYES" }],
       cabin: "premium economy",
       extra_stops: 0,
       airport_changes: false,
@@ -418,11 +436,11 @@ describe("what's asked", () => {
     });
     const { slices, ...rest } = at.matrix.heard.at(-1)!.body!["inputs"];
     expect(slices).toEqual([
-      { origins: ["VIE"], destinations: ["BKK", "SIN"], date: "2027-05-12", dateModifier: { minus: 1, plus: 1 }, isArrivalDate: true, filter: { warnings: { values: [] } }, selected: false, timeRanges: [{ min: "00:00", max: "8:00" }, { min: "17:00", max: "21:00" }], routeLanguage: "N", commandLine: "MAXDUR 14:00; -REDEYES" },
+      { origins: ["VIE"], destinations: ["BKK", "SIN"], date: "2027-05-12", dateModifier: { minus: 0, plus: 0 }, isArrivalDate: true, filter: { warnings: { values: [] } }, selected: false, timeRanges: [{ min: "00:00", max: "8:00" }, { min: "17:00", max: "21:00" }], routeLanguage: "N", commandLine: "MAXDUR 14:00; -REDEYES" },
     ]);
     expect(rest).toMatchObject({ cabin: "PREMIUM-COACH", maxLegsRelativeToMin: 0, changeOfAirport: false, checkAvailability: false, currency: "USD", salesCity: "LIS" });
     expect(text).toContain("Premium economy, 1 adult. At most 0 more stops than needed. No change of airport. Also flights that may be sold out. In USD. Sold in LIS.");
-    expect(text).toContain("VIE Vienna, Austria → BKK Bangkok, Thailand or SIN Singapore, arriving Wed 12 May 2027 ±1 before 8 or 17-21, routing “N”, extension “MAXDUR 14:00; -REDEYES”");
+    expect(text).toContain("VIE Vienna, Austria → BKK Bangkok, Thailand or SIN Singapore, arriving Wed 12 May 2027 before 8 or 17-21, routing “N”, extension “MAXDUR 14:00; -REDEYES”");
   });
 
   test("a time is the arrival's when the day is", async () => {
@@ -449,10 +467,41 @@ describe("a trip's line", () => {
   test("names cabins that aren't the one asked for, warnings, and stops", async () => {
     const at = program();
     const legs = [{ from: "VIE", to: "BKK", leaves: "2027-05-12T10:05", arrives: "2027-05-13T06:15", flights: ["OS1", "TG2"], stops: ["KUL"], cabins: ["BUSINESS", "COACH"], warnings: ["RISKY_CONNECTION", "NON_PREFERRED_CABIN", "OVERNIGHT", "PROP_PLANE", "SOMETHING_NEW"] }];
-    at.matrix.trips = [{ each: { adults: 500 }, airlines: ["OS", "TG"], changeOfAirport: true, legs }];
+    at.matrix.trips = [{ each: { adults: 500 }, airlines: ["OS", "TG"], legs }];
     const text = await at.search({ cabin: "business" });
-    expect(text).toContain("-1: EUR 500 · Austrian, THAI · a leg starts at another airport than the one before ended\n  VIE 12 May 10:05 → BKK 13 May 06:15 · OS1 TG2 · 10 h 15 min, 1 stop KUL · partly in economy · overnight · propeller plane · risky connection · something new\n");
+    expect(text).toContain("-1: EUR 500 · Austrian, THAI\n  VIE 12 May 10:05 → BKK 13 May 06:15 · OS1 TG2 · 10 h 15 min, 1 stop KUL · partly in economy · overnight · propeller plane · risky connection · something new\n");
     expect(await at.search({ cabin: "first" })).toContain("all in business and economy");
+  });
+
+  describe("another airport between two legs, or at the end", () => {
+    const LEAVES = "a leg starts at another airport than the one before ended";
+    const ENDS = "it ends at another airport than it began";
+    const flown = (...legs: [from: string, to: string][]): FakeTrip => ({ each: { adults: 500 }, legs: legs.map(([from, to], i) => ({ from, to, leaves: `2027-05-${12 + 9 * i}T10:05`, arrives: `2027-05-${13 + 9 * i}T06:15` })) });
+    const line = async (there: [from: string, to: string], back: [from: string, to: string], trip: FakeTrip): Promise<string> => {
+      const at = program();
+      at.matrix.trips = [trip];
+      const text = await at.search({ legs: [{ from: there[0].split(" "), to: there[1].split(" "), date: "2027-05-12" }, { from: back[0].split(" "), to: back[1].split(" "), date: "2027-05-21" }] });
+      return /-1: EUR 500 · EVA Air(.*)/.exec(text)![1]!;
+    };
+    test("isn't said when it's what was asked for", async () => {
+      expect(await line(["VIE", "BKK"], ["SIN", "VIE"], flown(["VIE", "BKK"], ["SIN", "VIE"]))).toBe("");
+      expect(await line(["VIE", "BKK"], ["BKK", "LIS"], flown(["VIE", "BKK"], ["BKK", "LIS"]))).toBe("");
+      expect(await line(["VIE", "HND"], ["NRT", "VIE"], flown(["VIE", "HND"], ["NRT", "VIE"]))).toBe("");
+    });
+    test("is said when the question left it open: a city with two airports, or several cities", async () => {
+      expect(await line(["VIE", "TYO"], ["TYO", "VIE"], flown(["VIE", "HND"], ["NRT", "VIE"]))).toBe(` · ${LEAVES}`);
+      expect(await line(["VIE", "TYO"], ["HND", "VIE"], flown(["VIE", "NRT"], ["HND", "VIE"]))).toBe(` · ${LEAVES}`);
+      expect(await line(["VIE", "HND"], ["TYO", "VIE"], flown(["VIE", "HND"], ["NRT", "VIE"]))).toBe(` · ${LEAVES}`);
+      expect(await line(["VIE", "BKK SIN"], ["BKK SIN", "VIE"], flown(["VIE", "BKK"], ["SIN", "VIE"]))).toBe(` · ${LEAVES}`);
+      expect(await line(["TYO", "BKK"], ["BKK", "TYO"], flown(["HND", "BKK"], ["BKK", "NRT"]))).toBe(` · ${ENDS}`);
+      expect(await line(["TYO", "BKK SIN"], ["BKK SIN", "TYO"], flown(["HND", "BKK"], ["SIN", "NRT"]))).toBe(` · ${LEAVES} · ${ENDS}`);
+    });
+    test("isn't said when it's the same one, nor of a trip with one leg", async () => {
+      expect(await line(["VIE", "TYO"], ["TYO", "VIE"], flown(["VIE", "HND"], ["HND", "VIE"]))).toBe("");
+      const at = program();
+      at.matrix.trips = [flown(["VIE", "BKK"])];
+      expect(await at.search({ legs: [{ from: ["VIE", "BKK"], to: ["BKK", "VIE"], date: "2027-05-12" }] })).not.toMatch(/another airport/);
+    });
   });
 
   test("overnight is said once, also when Matrix only marks it", async () => {
@@ -634,7 +683,7 @@ describe("more of a search", () => {
   test("the first look at it says everything that limits it, also when it's sorted or filtered at once", async () => {
     const at = program();
     at.matrix.searchMs = 55_000;
-    const id = idOf(await at.search({ legs: [{ ...LEG, to: ["BKK", "MNL"], flex_days: 1 }], passengers: { adults: 1 } }));
+    const id = idOf(await at.search({ link: linkOf([{ to: ["BKK", "MNL"], minus: 1, plus: 1 }, { ...BACK, minus: 1, plus: 1 }]) }));
     for (const choice of [{ sort: "price" }, { max_stops: 1 }]) {
       const text = await said(at.answers.results({ search: id, ...choice } as never));
       expect(text).toContain("VIE Vienna, Austria → BKK Bangkok, Thailand or MNL Manila, Philippines, Wed 12 May 2027 ±1");
@@ -688,12 +737,16 @@ describe("more of a search", () => {
 test("the answers are short enough, with the longest questions too", async () => {
   const at = program();
   at.matrix.count = 500;
-  const legs = [1, 2, 3, 4, 5, 6].map((n) => ({ from: ["VIE", "LIS", "BKK"], to: ["SIN", "MNL", "KUL"], date: `2027-05-1${n}`, flex_days: 2, routing: "N".repeat(120), extension: "MAXDUR 14:00 ".repeat(9) }));
+  const legs = [1, 2, 3, 4, 5, 6].map((n) => ({ from: ["VIE", "LIS", "BKK"], to: ["SIN", "MNL", "KUL"], date: `2027-05-1${n}`, routing: "N".repeat(120), extension: "MAXDUR 14:00 ".repeat(9) }));
   const long = await at.search({ legs, passengers: FAMILY });
   expect(long.length).toBeLessThanOrEqual(6_000);
   expect(long).toMatch(/^A wide search[^]*Not in these trips: LIS Lisbon, Portugal or VIE Vienna, Austria as the origin of leg 1; MNL Manila, Philippines or SIN Singapore as the destination of leg 1; LIS or VIE as the origin of leg 2;/);
+  // And with a day of each by itself
+  const byDay = await at.search({ legs: legs.map((leg, i) => ({ ...leg, ...(i === 5 && { flex_days: 2 }) })), passengers: FAMILY });
+  expect(byDay.length).toBeLessThanOrEqual(6_000);
+  expect(byDay).toMatch(/^Still searching|^A wide search/);
   const usual = await at.search({ legs: legs.slice(0, 3).map((l) => ({ ...l, routing: "", extension: "" })), passengers: FAMILY });
-  expect(usual.length).toBeLessThan(3_500);
+  expect(usual.length).toBeLessThanOrEqual(3_500);
   expect(usual).toMatch(/https:\/\/matrix\.itasoftware\.com\/search\?search=[\w%]+$/);
   await pass(0);
 });

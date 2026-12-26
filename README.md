@@ -18,14 +18,15 @@ Suomeksi: kysy tekoälyavustajalta, mitä lentomatka maksaa koko perheelle, myö
 - **It only looks.** Nothing can be booked or paid. Matrix sells nothing, and its prices are for research: check with the airline before you pay.
 - **Matrix doesn't look at everything.** It stops after about 45 seconds. A narrow question, with one or two cities for a leg and exact dates, gives better prices. A wide one can give prices that are far too high, and the answer then says so.
 - **"0 trips" isn't "no flights".** It only means that Matrix gave none this time. A failure is something else again, and is told as one.
-- **±1 or ±2 days miss cheaper trips.** They're good for a first look. Then ask for the best dates exactly.
+- **To find the cheapest day, ask for the days around the date of one leg.** The server searches each day by itself, at most five, and sets their prices side by side. That takes a few minutes, and the first prices come within one. Then ask the same for the next leg. Matrix's own ±1 or ±2 days miss cheaper trips, and can give none at all where exact dates have some.
+- **"Not known" for a day** means just that: there can still be flights, also cheaper ones.
 - **Each price says for whom it is:** for everybody together, or for one passenger of a kind.
 - **A search takes up to a minute.** Your assistant may say that it's still searching. The search goes on by itself, and the assistant can fetch the answer a little later.
 
 An answer looks like this (the trip and prices are invented):
 
 > Search k7m2x, made 26 December 2026, 15:43 UTC. Economy, 2 adults and 2 children, prices for all 4 together.
-> VIE Vienna, Austria → BKK Bangkok, Thailand, Wed 12 May 2027 ±2 · BKK → VIE, Thu 10 June 2027 ±2
+> VIE Vienna, Austria → BKK Bangkok, Thailand, Wed 12 May 2027 · BKK → VIE, Thu 10 June 2027
 > 40 trips, in 9 groups with the same price and flights. The cheapest costs EUR 2400.60 for all 4 (each adult EUR 650.10, each child EUR 550.20).
 
 You can also copy the address of Matrix's page after a search there, and give it to your assistant. The first answer of a search has a link that opens the same search on Matrix, unless the link would be too long. Sorted and filtered lists, details and calendars have none.
@@ -46,7 +47,7 @@ It's for one person, with their own copy. Don't use it for a shared or commercia
 
 You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and a free [GitHub](https://github.com/signup) account. Cloudflare puts your own copy of this program on GitHub, and runs your server from it.
 
-**This way is new.** It has answered a real search on Cloudflare, asked from Muse (26 December 2026). What isn't known: whether a search there goes on when your assistant has left.
+**This way is new.** It has answered a real search on Cloudflare, asked from Muse (26 December 2026). A search there goes on when it takes longer than the assistant's call. What isn't known: whether it also does when the assistant breaks off in the middle of a call.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chenhunghan/ita-matrix-mcp-app)
 
@@ -97,7 +98,7 @@ A search that's under way ends when you close the assistant that asked it.
 
 - **Google learns the trip:** from where, to where and when, how many adults, children and so on, and this program's name. It doesn't learn from this program who you are. It sees where the request comes from, and on Cloudflare also your server's domain, such as `<you>.workers.dev`.
 - **The server forgets.** A search and its trips are kept for 2 hours, on Cloudflare encrypted. There's no log and no history of prices: your assistant remembers the last one.
-- **The server does nothing by itself.** It asks only when your assistant does, and that can be a routine you've set up. One exact search a day for each trip is enough, because fares change about daily. The server asks for at most 20 searches an hour and 60 a day.
+- **The server does nothing by itself.** It asks only when your assistant does, and that can be a routine you've set up. One exact search a day for each trip is enough, because fares change about daily. The server asks for at most 20 searches an hour and 60 a day. Each day of a comparison is one of them.
 - **The company behind your assistant sees everything** you ask and the answers.
 
 Details: [SECURITY.md](SECURITY.md).
@@ -105,7 +106,7 @@ Details: [SECURITY.md](SECURITY.md).
 ## When something is wrong
 
 - **"Still searching"**: that's normal. Ask your assistant to fetch the answer.
-- **"0 trips"**: ask with fewer cities, then with exact dates. The answer also names what limited the search, such as at most one more stop than needed.
+- **"0 trips"**: the answer says what to ask next, such as one city for each leg. It also names what limited the search, such as at most one more stop than needed.
 - **"NOT ALL"**: a part of Matrix's answer is missing, and the text says which.
 - **"Nothing more is asked for …"**: Matrix refused or didn't answer, and the server waits before it asks again. Matrix's own page may still work.
 - **"This search was cut off"**: the program ended or was updated in the middle of it. Search again.

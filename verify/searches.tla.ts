@@ -9,7 +9,10 @@
 // time passes while its program sleeps, and its answer still comes. The person
 // deletes everything once.
 //
-// Left out: more than two questions, three searches, places and limits, and how
+// "a" and "b" can also be two days of one question: they enter the line in one
+// step, those that are there already are joined, and whoever asked reads both.
+//
+// Left out: more than two questions or days, a full line, three searches, places and limits, and how
 // long things take: that the request is given up before its time in the line is
 // over is a matter of two numbers there, and has a test.
 
@@ -42,6 +45,8 @@ let lastId = 0;
 let asked: (Question | null)[] = [null, null, null, null];
 /** Searches up to this one were deleted by the person */
 let deleted = 0;
+/** The searches of the last question over two days */
+let together: Record<Question, number> | null = null;
 
 // Whether something else was told of a search once it had ended
 let changed = false;
@@ -57,16 +62,33 @@ const look = () => {
   line = line.filter((e) => !e.over && isThere[e.by]);
 };
 
-// same() and enter()
-export const ask = (program: Program, question: Question) => {
-  if (!isThere[program] || lastId === MOST_ASKED) return;
-  look();
-  if (line.some((e) => e.question === question)) return;
+// same()
+const idFor = (question: Question): number => {
+  const under = line.find((e) => e.question === question);
+  if (under !== undefined) return under.id;
   const had = same[question];
-  if (had !== 0 && ended[had] !== null) return;
+  return had !== 0 && ended[had] !== null ? had : 0;
+};
+const enter = (program: Program, question: Question) => {
   lastId += 1;
   asked = asked.map((q, i) => (i === lastId ? question : q));
   line = [...line, { id: lastId, question, by: program, asking: false, over: false }];
+};
+// enter()
+export const ask = (program: Program, question: Question) => {
+  if (!isThere[program] || lastId === MOST_ASKED) return;
+  look();
+  if (idFor(question) === 0) enter(program, question);
+};
+// enterTogether(): all that are missing, or none
+export const askBothDays = (program: Program) => {
+  if (!isThere[program]) return;
+  look();
+  const missing = (idFor("a") === 0 ? 1 : 0) + (idFor("b") === 0 ? 1 : 0);
+  if (lastId + missing > MOST_ASKED) return;
+  if (idFor("a") === 0) enter(program, "a");
+  if (idFor("b") === 0) enter(program, "b");
+  together = { a: idFor("a"), b: idFor("b") };
 };
 
 // begin(), by the program that entered it. Then its request goes out
@@ -122,6 +144,7 @@ export const personDeletesEverything = () => {
   line = [];
   ended = ended.map(() => null);
   same = { a: 0, b: 0 };
+  together = null;
 };
 
 // The rules
@@ -135,6 +158,10 @@ export const theSameIsntAskedTwiceAtOnce = () => line.every((e) => line.filter((
 export const noSearchIsLost = () => asked.every((q, id) => q === null || id <= deleted || line.some((e) => e.id === id) !== (ended[id] !== null));
 
 export const anAnswerIsForItsQuestion = () => ended.every((e, id) => e === null || e.question === asked[id]) && (["a", "b"] as const).every((q) => same[q] === 0 || asked[same[q]] === q);
+
+// Each day of a question has its own search, that's under way or has ended: none is another day's, missing, or from before everything was deleted
+export const everyDayHasItsSearch = () =>
+  together === null || (["a", "b"] as const).every((q) => together !== null && together[q] > deleted && asked[together[q]] === q && line.some((e) => together !== null && e.id === together[q]) !== (ended[together[q]] !== null));
 
 export const whatWasToldStays = () => !changed;
 

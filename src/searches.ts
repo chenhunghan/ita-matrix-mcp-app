@@ -13,8 +13,8 @@ import type { Kept } from "./kept.ts";
 import { Tell, type Why, whyOf } from "./tell.ts";
 import { HOUR, MINUTE } from "./when.ts";
 
-/** One that asks, and five behind it */
-export const LINE = 6;
+/** One that asks, and nine behind it: two questions over five days each */
+export const LINE = 10;
 /** So long a search can take with everything around it. Whatever comes later is too late */
 export const ASKING_MS = 150_000;
 /** And so much earlier it has to be done by itself */
@@ -46,6 +46,16 @@ interface InLine<A> {
 }
 type Ended<A, R> = { at: number; asked: A } & ({ state: "done"; result: R } | { state: "failed"; why: Why });
 export type Seen<A, R> = Ended<A, R> | { state: "asking" | "waiting"; asked: A; waitMs: number; ahead: number };
+
+export interface Part<A> {
+  question: string;
+  asked: A;
+}
+export interface Together<A> {
+  asked: A;
+  /** Its searches, in the order they're asked */
+  ids: string[];
+}
 
 /** Easy to read out: no letters or digits that look alike */
 const LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -87,22 +97,57 @@ export class Searches<A, R> {
 
   /** Throws when there are too many. Everything else must have been checked. */
   enter(question: string, asked: A): string {
-    const key = this.keyOf(question);
-    const { id, isNew } = this.kept.whole(() => {
-      // Somebody else can have asked it since the first look
-      const same = this.same(question);
-      if (same) return { id: same, isNew: false };
-      const line = this.line();
-      if (line.length >= LINE) throw new Tell(`${LINE} searches are already under way or in line. Get their answers with fares_results first, and ask this one in about ${Math.ceil(USUAL_MS / 1000)} seconds.`);
-      let id = newId();
-      while (line.some((e) => e.id === id) || this.kept.get(`search ${id}`)) id = newId();
-      const now = this.kept.now();
-      this.save([...line, { id, key, asked, by: this.me, state: "waiting", since: now, until: now + LINE * ASKING_MS }]);
-      return { id, isNew: true };
+    const { ids, added } = this.kept.whole(() => this.enterEach([{ question, asked }]));
+    this.start(added);
+    return ids[0]!;
+  }
+
+  /** One question that's several searches, asked in this order. They enter the line together or not at all, and those that are there already are joined. The same question again within half an hour keeps its id, with a new search for each that failed. */
+  enterTogether(question: string, asked: A, parts: Part<A>[]): string {
+    const { id, added } = this.kept.whole(() => {
+      const { ids, added } = this.enterEach(parts);
+      const key = `same ${this.keyOf(question)}`;
+      const had = this.kept.get<string>(key);
+      const id = had !== undefined && this.together(had) ? had : this.unusedId(this.line());
+      this.kept.put(`together ${id}`, { asked, ids } satisfies Together<A>, KEPT_MS);
+      this.kept.put(key, id, SAME_MS);
+      return { id, added };
     });
-    if (isNew) this.goesOn(this.go(id, asked));
+    this.start(added);
     return id;
   }
+
+  /** Inside a step of the storage */
+  private enterEach(parts: Part<A>[]): { ids: string[]; added: { id: string; asked: A }[] } {
+    // Somebody else can have asked it since the first look
+    const had = parts.map(({ question }) => this.same(question));
+    let line = this.line();
+    const more = had.filter((id) => id === undefined).length;
+    const over = line.length + more - LINE;
+    if (over > 0) throw new Tell(`${line.length} searches are already under way or in line, ${LINE} are the most, and this needs ${more} more. Get their answers with fares_results first, and ask this one in about ${Math.ceil((over * USUAL_MS) / 1000)} seconds.`);
+    const added: { id: string; asked: A }[] = [];
+    const ids = parts.map(({ question, asked }, i) => {
+      if (had[i] !== undefined) return had[i];
+      const id = this.unusedId(line);
+      const now = this.kept.now();
+      line = [...line, { id, key: this.keyOf(question), asked, by: this.me, state: "waiting", since: now, until: now + LINE * ASKING_MS }];
+      added.push({ id, asked });
+      return id;
+    });
+    if (added.length) this.save(line);
+    return { ids, added };
+  }
+  private unusedId(line: InLine<A>[]): string {
+    for (;;) {
+      const id = newId();
+      if (!line.some((e) => e.id === id) && !this.kept.get(`search ${id}`) && !this.kept.get(`together ${id}`)) return id;
+    }
+  }
+  /** Only once they're written down */
+  private start = (added: { id: string; asked: A }[]): void => added.forEach(({ id, asked }) => this.goesOn(this.go(id, asked)));
+
+  /** Undefined when the id isn't one of several searches together, or not any more. */
+  together = (id: string): Together<A> | undefined => this.kept.get<Together<A>>(`together ${id}`);
 
   /** Undefined when there's none of that name, or not any more. */
   look(id: string): Seen<A, R> | undefined {

@@ -85,7 +85,6 @@ describe("one search", () => {
     ["another number of passengers", { passengers: { adults: 2 } }],
     ["another cabin", { cabin: "business" }],
     ["another currency", { currency: "USD" }],
-    ["days either way", { legs: [{ ...LEG, flex_days: 1 }] }],
     ["the arrival's date", { legs: [{ ...LEG, arrive: true }] }],
     ["a time", { legs: [{ ...LEG, times: ["8-11"] }] }],
     ["a routing", { legs: [{ ...LEG, routing: "N" }] }],
@@ -111,17 +110,17 @@ describe("several searches", () => {
     expect(searches(at.matrix.asked)).toBe(3);
   });
 
-  test("six at the most: the seventh is refused before it costs anything", async () => {
+  test("ten at the most: the eleventh is refused before it costs anything", async () => {
     const at = program();
     at.matrix.searchMs = 30_000;
-    const all = [1, 2, 3, 4, 5, 6].map((n) => at.search(on(n)));
+    const all = Array.from({ length: 10 }, (_, i) => at.search(on(i + 1)));
     await pass(1_000);
-    expect(await at.search(on(7))).toBe("6 searches are already under way or in line. Get their answers with fares_results first, and ask this one in about 50 seconds.");
+    expect(await at.search(on(11))).toBe("10 searches are already under way or in line, 10 are the most, and this needs 1 more. Get their answers with fares_results first, and ask this one in about 50 seconds.");
     // One that's there already is joined all the same
     expect(await at.search(on(3))).toContain("in line");
     await Promise.all(all);
-    await pass(200_000);
-    expect(searches(at.matrix.asked)).toBe(6);
+    await pass(300_000);
+    expect(searches(at.matrix.asked)).toBe(10);
   });
 
   test("beside a search only one small question is out, however many come at once", async () => {

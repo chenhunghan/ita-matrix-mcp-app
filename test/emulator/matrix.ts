@@ -82,18 +82,19 @@ export interface FakeTrip {
   airlines?: string[];
   /** What Matrix sorts by: an average, rounded */
   average?: number;
-  changeOfAirport?: boolean;
 }
 
 const decimalsOf = (price: number | string): number => String(price).split(".")[1]?.length ?? 0;
 
 /** What a search says of a trip */
-export function solutionOf({ id = "sol-1", legs, each, currency = "EUR", airlines = ["BR"], average, changeOfAirport }: FakeTrip, pax: Record<string, number>): any {
+export function solutionOf({ id = "sol-1", legs, each, currency = "EUR", airlines = ["BR"], average }: FakeTrip, pax: Record<string, number>): any {
   const kinds = Object.entries(pax);
   const decimals = Math.max(...kinds.map(([kind]) => decimalsOf(each[kind] ?? each["adults"]!)));
   const total = kinds.reduce((sum, [kind, n]) => sum + n * Number(each[kind] ?? each["adults"]), 0);
   const all = kinds.reduce((sum, [, n]) => sum + n, 0);
   const money = (n: number): string => `${currency}${n.toFixed(decimals)}`;
+  // As seen: the same mark when a leg starts elsewhere than the one before ended, and when the trip ends elsewhere than it began
+  const isElsewhere = legs.length > 1 && legs.some((l, i) => l.to !== legs[(i + 1) % legs.length]!.from);
   const carriers = airlines.map((code) => ({ code, shortName: AIRLINES[code] ?? code }));
   return {
     id,
@@ -105,7 +106,7 @@ export function solutionOf({ id = "sol-1", legs, each, currency = "EUR", airline
       carriers,
       singleCarrier: carriers[0],
       distance: { units: "MI", value: 12_000 },
-      ext: { dominantCarrier: carriers[0], ...(changeOfAirport && { warnings: { changeOfAirportTrip: true } }) },
+      ext: { dominantCarrier: carriers[0], ...(isElsewhere && { warnings: { changeOfAirportTrip: true } }) },
       slices: legs.map((l) => {
         const flights = l.flights ?? ["BR62"];
         const stops = l.stops ?? (l.stops === null ? undefined : []);
@@ -128,6 +129,9 @@ export function solutionOf({ id = "sol-1", legs, each, currency = "EUR", airline
 
 /** Trips for whatever is asked, when a test doesn't give its own: the first are the cheapest. */
 function tripsFor(slices: any[], count: number): FakeTrip[] {
+  // Seen on 26 December 2026, with some cities: ±2 days on both legs of an open jaw gave none, and the exact dates did
+  const isOpenJaw = slices.length === 2 && (slices[0].destinations[0] !== slices[1].origins[0] || slices[0].origins[0] !== slices[1].destinations[0]);
+  if (isOpenJaw && slices.every((s) => s.dateModifier.minus === 2 && s.dateModifier.plus === 2)) return [];
   const airlines = Object.keys(AIRLINES).slice(0, 4);
   return Array.from({ length: count }, (_, i): FakeTrip => {
     const airline = airlines[Math.floor(i / 20) % 4]!;
@@ -180,7 +184,7 @@ export class FakeMatrix {
   /** How long a search takes */
   searchMs = 0;
   /** A search's trips. Without it there are `count` made-up ones */
-  trips: FakeTrip[] | undefined;
+  trips: FakeTrip[] | ((slices: any[]) => FakeTrip[] | undefined) | undefined;
   count = 3;
   /** What it says of how many there are, when that isn't what it gives */
   says: number | undefined;
@@ -267,7 +271,7 @@ export class FakeMatrix {
     const session = `session-${this.heard.length}`;
     const solutionSet = `set-${this.heard.length}`;
     if (name === "calendar") return { status: 200, body: { ...this.calendar(inputs, summarizers), id: "x", session, solutionSet, solutionCount: 5 } };
-    const trips = this.trips ?? tripsFor(inputs.slices, this.count);
+    const trips = (typeof this.trips === "function" ? this.trips(inputs.slices) : this.trips) ?? tripsFor(inputs.slices, this.count);
     // Rounded up, as seen
     const average = (s: any): number => Number(s.ext.price.slice(3));
     const solutions = trips.map((t, i) => solutionOf({ id: `sol-${i}`, ...t }, inputs.pax)).sort((a, b) => average(a) - average(b));
