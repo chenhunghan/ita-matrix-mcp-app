@@ -46,7 +46,7 @@ It's for one person, with their own copy. Don't use it for a shared or commercia
 
 You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and a free [GitHub](https://github.com/signup) account. Cloudflare puts your own copy of this program on GitHub, and runs your server from it.
 
-**This way is new.** It's tested with Cloudflare's own software on a computer, and hasn't run on Cloudflare itself yet. What isn't known: whether a search there goes on when your assistant has left.
+**This way is new.** It has answered a real search on Cloudflare, asked from Muse (26 December 2026). What isn't known: whether a search there goes on when your assistant has left.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chenhunghan/ita-matrix-mcp-app)
 

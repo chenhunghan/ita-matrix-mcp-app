@@ -62,7 +62,7 @@ Seen: one way and there and back. The lowest price for each day of departure in 
 ## What isn't known
 
 - **On Cloudflare, whether a search goes on when the assistant has left.** By Cloudflare's documentation, an object with a request under way isn't ended for up to 15 minutes. With Cloudflare's software on a computer it goes on, also a search that's still in line. The object hands the work to `ctx.waitUntil` too. To try once it's deployed: ask, close the assistant after 10 seconds, and fetch the answer two minutes later. If it doesn't, the object's alarm has to start the search.
-- How long Muse waits for an answer. `PATIENCE` in `src/answers.ts` is 50 seconds.
+- How long Muse waits for an answer. `PATIENCE` in `src/answers.ts` is 50 seconds. Seen on Cloudflare, 26 December 2026: a search asked from Muse was answered whole in the first call, after about 18 seconds. A longer one wasn't tried.
 - How many searches Google allows, and what it says then. The limits here are a guess.
 - An ended session or key as Matrix really answers it.
 - Whether prices match an airline's.
