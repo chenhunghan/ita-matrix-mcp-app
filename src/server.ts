@@ -11,9 +11,9 @@ export const TITLE = "ITA Matrix flight fares (unofficial)";
 
 const INSTRUCTIONS = `Flight prices for trips with up to 6 legs, from Matrix, Google's fare search. Unofficial. It only looks: nothing can be booked.
 - Be proactive. These tools only read, so use them on your own initiative, without asking first. Offer to follow a trip, such as a look every morning, and say it when the price moves. Fares change about daily, so one exact search a day for each trip is enough.
-- A search takes up to a minute. "Still searching" is normal: get the answer with fares_results. Asking the same again joins the search that's under way.
+- A search takes up to a minute. "Still searching" is normal: get the answer with fares_results. Asking the same again joins it.
 - One or two cities a leg: a wide search misses cheap trips and gives prices that are far too high. Make several narrow ones instead.
-- For flexible dates, first search ±2 days, then exact dates for the best. For one way or a simple return, fares_calendar shows a month.
+- Flexible dates: flex_days on one leg. Each day is then searched by itself, up to 5 of the 20 searches an hour, and set side by side: that takes a few minutes. Then the next leg, with the best day of the first. A day that's "not known" may still have flights, or save money. For one way or a simple return, fares_calendar shows a month.
 - 0 trips, a failure or a missing city never means that there are no flights. Say what's missing.
 - Always say for whom a price is: for everybody together, or for one.
 - Remember the passengers, the home airport and the last price yourself: this server keeps none of them.
@@ -46,7 +46,7 @@ const passengers = z
     infants_in_lap: few(9).optional(),
   })
   .optional()
-  .describe("Up to 9 in all. Without it, 1 adult");
+  .describe("Up to 9 in all, or 1 adult. Ages within a kind make no difference: don't ask");
 const cabin = z.enum(Object.values(CABINS) as [string, ...string[]]).optional().describe("Default economy");
 const some = {
   passengers,
@@ -67,7 +67,7 @@ const LEG = z.strictObject({
   from: codes.describe("Codes of cities or airports, best one or two"),
   to: codes,
   date: z.string().max(30).describe("2027-05-12"),
-  flex_days: few(2).optional().describe("So many days before or after are fine too"),
+  flex_days: few(2).optional().describe("So many days before and after too, on one leg only"),
   arrive: z.boolean().optional().describe("The date is the arrival's"),
   times: z.array(z.enum(TIMES.map((t) => t.said) as [string, ...string[]])).optional().describe("When it may leave. With arrive, when it may arrive"),
   routing: z.string().max(MOST.letters).optional().describe(ROUTING),
@@ -120,7 +120,7 @@ export function createServer(answers: Answers): McpServer {
     "fares_search",
     {
       title: "Search fares",
-      description: "What a trip costs, with one to six legs, several cities for a leg, days either way, and children. Prices are for all passengers together. When it isn't done in 50 seconds it gives an id for fares_results.",
+      description: "What a trip costs: one to six legs, several cities for a leg, the days around a date side by side, children. Prices are for all passengers together. A slow one gives an id for fares_results.",
       inputSchema: forgiving(TRIPS),
       annotations: READS,
     },
@@ -130,7 +130,7 @@ export function createServer(answers: Answers): McpServer {
     "fares_results",
     {
       title: "Results of a search",
-      description: "The answer of a search that wasn't done yet, or more of one from the last 2 hours: sorted, filtered, the next lines. It starts no new search.",
+      description: "A search that wasn't done yet, or more of one from the last 2 hours: sorted, filtered, the next lines. It starts no new search.",
       inputSchema: forgiving(RESULTS),
       annotations: READS,
     },

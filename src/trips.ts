@@ -33,7 +33,6 @@ export interface Trip {
   each: { pax: Passengers; price: string }[];
   airlines: string[];
   legs: Flown[];
-  warnings: string[];
 }
 export interface Found {
   /** How many Matrix has, which can be more than are here */
@@ -69,8 +68,8 @@ const dayOf = (time: string): Day => time.slice(0, 10);
 const clockOf = (time: string): string => time.slice(11);
 const nightsBetween = (a: string, b: string): number => (Date.parse(`${dayOf(b)}T00:00Z`) - Date.parse(`${dayOf(a)}T00:00Z`)) / 86_400_000;
 /** Everything that a person could choose by, but not the dates */
-const same = ({ total, each, legs, warnings }: Trip): string =>
-  JSON.stringify([total, each, warnings, legs.map((l) => ({ ...l, leaves: clockOf(l.leaves), arrives: clockOf(l.arrives), days: nightsBetween(l.leaves, l.arrives) }))]);
+const same = ({ total, each, legs }: Trip): string =>
+  JSON.stringify([total, each, legs.map((l) => ({ ...l, leaves: clockOf(l.leaves), arrives: clockOf(l.arrives), days: nightsBetween(l.leaves, l.arrives) }))]);
 
 /** Those with the same price and the same flights at the same times, on other dates. Each has its whole set of dates: a mix of two may not exist. */
 export function grouped(trips: Trip[]): Trip[][] {
@@ -111,6 +110,15 @@ export async function coverage(legs: Record<Side, string[]>[], trips: Trip[], ci
     }
   }
   return { unused, unsure, cities: Object.fromEntries(Object.entries(cities).filter(([, city]) => city)) };
+}
+
+/** What's missing in all of several searches for the same places */
+export function inAll(all: Coverage[]): Coverage {
+  const [first] = all;
+  const has = (some: Coverage["unused"], one: Coverage["unused"][number]): boolean => some.some(({ leg, side, code }) => leg === one.leg && side === one.side && code === one.code);
+  const open = first ? [...first.unused, ...first.unsure].filter((one) => all.every(({ unused, unsure }) => has(unused, one) || has(unsure, one))) : [];
+  const { unused = [], unsure = [] } = Object.groupBy(open, (one) => (all.every(({ unused }) => has(unused, one)) ? "unused" : "unsure"));
+  return { unused, unsure, cities: {} };
 }
 
 export const kindsOf = (pax: Record<string, number | undefined>, known: readonly string[]): Passengers => Object.fromEntries(Object.entries(pax).filter(([kind, n]) => known.includes(kind) && n)) as Partial<Record<Kind, number>>;

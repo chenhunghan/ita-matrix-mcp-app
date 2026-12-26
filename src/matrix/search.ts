@@ -69,7 +69,6 @@ const SOLUTION = z.object({
   itinerary: z.object({
     slices: z.array(SLICE),
     carriers: z.array(CARRIER).optional(),
-    ext: z.object({ warnings: z.object({ changeOfAirportTrip: z.boolean().optional() }).optional() }).optional(),
   }),
 });
 const ANSWER = z.object({
@@ -127,7 +126,6 @@ function readTrips(answer: unknown, legs: number): Found {
       each: pricings.every((p) => p.displayPrice.currency === currency) && adds(displayTotal.amount, each) ? each : [],
       airlines: (itinerary.carriers ?? []).map((c) => plain(c.code, 5)),
       legs: itinerary.slices.map(flownOf),
-      warnings: itinerary.ext?.warnings?.changeOfAirportTrip ? ["CHANGE_OF_AIRPORT_TRIP"] : [],
     });
   }
   if (rows.length && !trips.length) throw new Error("no row was understood");

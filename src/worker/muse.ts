@@ -29,13 +29,13 @@ They only look up prices. Nothing can be booked or paid.
 
 A search takes up to a minute. When the server says that it's still searching, that's normal: get the answer a little later as it says. Don't tell the user that it failed.
 
-Ask the user once who flies (adults, and children with their ages), from which airport, and in which currency, and remember it with the prices you've told them: the server keeps none of it.
+Ask the user once how many fly of each kind (adults, seniors from 62, youths from 12 to 17, children from 2 to 11, infants), from which airport, and in which currency, and remember it with the prices you've told them: the server keeps none of it.
 
 ## Be proactive
 
 These tools only read, so use them on your own initiative, without asking first. Offer a routine, for example: "Shall I look at this trip's price every morning and tell you when it moves by 5 %?" Fares change about daily, so one search a day for each trip is enough.
 
-One or two cities for a leg and exact dates give the best prices. The server says when a search was too wide, and what's missing. No trips, a failure or a missing city never means "no flights": pass on what the server says. Say for whom each price is: for everybody together, or for one.
+One or two cities for a leg and exact dates give the best prices. To find the cheapest day, ask for the days around the date of one leg: the server searches each by itself, which takes a few minutes, and sets them side by side. Then do the same for the next leg. A day that's not known may still have flights, or save money. The server says when a search was too wide, and what's missing. No trips, a failure or a missing city never means "no flights": pass on what the server says. Say for whom each price is: for everybody together, or for one.
 
 The prices are for research. The user checks with the airline before paying.
 
